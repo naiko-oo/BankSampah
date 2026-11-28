@@ -5,7 +5,8 @@ export function categoryValidationError(
   priceCents: bigint | null,
   description: string,
 ): string | null {
-  if (!name || Array.from(name).length > 100) {
+  const trimmedName = name.trim();
+  if (!trimmedName || Array.from(trimmedName).length > 100) {
     return "Nama kategori wajib diisi dan maksimal 100 karakter.";
   }
   if (priceCents === null || priceCents > MAX_CATEGORY_PRICE_CENTS) {
