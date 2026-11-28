@@ -35,8 +35,13 @@ export function memberValidationError({
   phone,
   address,
 }: MemberInput): string | null {
-  if (!name || Array.from(name).length > 100 || !username || Array.from(username).length > 50) {
+  const trimmedName = name.trim();
+  const trimmedUsername = username.trim();
+  if (!trimmedName || Array.from(trimmedName).length > 100 || !trimmedUsername || Array.from(trimmedUsername).length > 50) {
     return "Nama dan username wajib diisi serta sesuai batas panjang.";
+  }
+  if (!/^[a-zA-Z0-9._-]+$/.test(trimmedUsername)) {
+    return "Username hanya boleh berisi huruf, angka, titik, garis bawah, atau tanda hubung tanpa spasi.";
   }
   if ((id === 0 && password.length < 8) || (password !== "" && password.length < 8)) {
     return id === 0 ? "Kata sandi akun baru minimal 8 karakter." : "Kata sandi baru minimal 8 karakter.";
