@@ -1,0 +1,109 @@
+name: Bank Sampah CI/CD
+
+on:
+  push:
+    branches:
+      - main
+      - v1.0
+      - v1.0_dev
+      - V1.1
+      - v1.1
+  pull_request:
+    branches:
+      - main
+      - v1.0
+      - v1.0_dev
+      - V1.1
+      - v1.1
+
+jobs:
+  unit-test:
+    name: Unit Test (Under Testing)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: next-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: next-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run linter
+        run: npm run lint
+
+      - name: Run unit tests
+        run: npm test
+
+  build:
+    name: Auto Build
+    needs: unit-test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: next-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: next-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Next.js application
+        run: npm run build
+
+  deploy:
+    name: Auto Deploy to Vercel (Live)
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Vercel secrets
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error::Secrets VERCEL_TOKEN, VERCEL_ORG_ID, dan VERCEL_PROJECT_ID belum lengkap di GitHub Repository Secrets."
+            exit 1
+          fi
+
+      - name: Deploy to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          if [ "${{ github.ref_name }}" = "v1.0_dev" ]; then
+            DEPLOY_URL=$(npx vercel@latest deploy --yes --token="$VERCEL_TOKEN")
+            ENV_LABEL="Preview / Testing (v1.0_dev)"
+          else
+            DEPLOY_URL=$(npx vercel@latest deploy --prod --yes --token="$VERCEL_TOKEN")
+            ENV_LABEL="Production (${{ github.ref_name }})"
+          fi
+          echo "Deployed ($ENV_LABEL): $DEPLOY_URL"
+          {
+            echo "### Deployment Live"
+            echo "- **Branch:** \`${{ github.ref_name }}\`"
+            echo "- **Environment:** $ENV_LABEL"
+            echo "- **URL:** $DEPLOY_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
