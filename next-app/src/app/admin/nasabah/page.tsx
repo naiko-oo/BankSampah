@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { deleteMember, saveMember } from "@/app/actions/admin";
+import { saveMember } from "@/app/actions/admin";
 import { requireRole } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { formatRupiah } from "@/lib/format";
 import type { QueryResultRow } from "pg";
+import DeleteMemberButton from "./DeleteMemberButton";
 
 interface Member extends QueryResultRow {
   id: number;
@@ -60,7 +61,7 @@ export default async function MembersPage({ searchParams }: MemberPageProps) {
                 <td><strong>{member.nama_lengkap}</strong><br /><span className="muted">@{member.username} · {member.alamat || "Alamat belum diisi"}</span></td>
                 <td>{member.nomor_telepon || "—"}</td><td className="text-green">{formatRupiah(member.saldo)}</td>
                 <td><div className="table-actions"><Link className="button button-small button-secondary" href={`/admin/nasabah?edit=${member.id}`}>Ubah</Link>
-                  <form action={deleteMember}><input type="hidden" name="id" value={member.id} /><button className="button button-small button-danger" type="submit">Hapus</button></form></div></td>
+                  <DeleteMemberButton memberId={member.id} memberName={member.nama_lengkap} /></div></td>
               </tr>)}
             </tbody></table></div>
           )}

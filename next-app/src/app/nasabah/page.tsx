@@ -11,9 +11,10 @@ interface MemberBalance extends QueryResultRow {
 interface RecentTransaction extends QueryResultRow {
   id: number;
   kode_transaksi: string;
-  jenis_transaksi: "setor" | "tarik";
+  jenis_transaksi: "setor" | "tarik" | "ewallet";
   total_nominal: string;
   tanggal_transaksi: Date;
+  sumber: "transaksi" | "ewallet";
 }
 
 interface WasteCategory extends QueryResultRow {
@@ -27,7 +28,12 @@ export default async function MemberDashboard() {
   const user = await requireRole("nasabah");
   const [account] = await query<MemberBalance>("SELECT saldo FROM users WHERE id = $1 AND role = 'nasabah'", [user.id]);
   const transactions = await query<RecentTransaction>(
-    "SELECT id, kode_transaksi, jenis_transaksi, total_nominal, tanggal_transaksi FROM transactions WHERE user_id = $1 ORDER BY tanggal_transaksi DESC, id DESC LIMIT 5",
+    `SELECT id, kode_transaksi, jenis_transaksi, total_nominal, tanggal_transaksi, sumber
+     FROM (
+       SELECT id, kode_transaksi, jenis_transaksi, total_nominal, tanggal_transaksi, 'transaksi' AS sumber FROM transactions WHERE user_id = $1
+       UNION ALL
+       SELECT id, kode_penarikan AS kode_transaksi, 'ewallet' AS jenis_transaksi, nominal AS total_nominal, tanggal_penarikan AS tanggal_transaksi, 'ewallet' AS sumber FROM withdrawals WHERE user_id = $1
+     ) history ORDER BY tanggal_transaksi DESC, id DESC LIMIT 5`,
     [user.id],
   );
   const categories = await query<WasteCategory>(
@@ -60,9 +66,9 @@ export default async function MemberDashboard() {
         <div className="panel-heading"><div><h2>Aktivitas terbaru</h2><p className="muted">Riwayat transaksi tabungan Anda.</p></div><Link className="text-link" href="/nasabah/riwayat">Lihat riwayat →</Link></div>
         {transactions.length === 0 ? <p className="empty-state">Belum ada transaksi pada akun Anda.</p> : (
           <div className="table-scroll"><table><thead><tr><th>Kode transaksi</th><th>Jenis</th><th>Tanggal</th><th className="align-right">Nominal</th></tr></thead>
-            <tbody>{transactions.map((transaction) => <tr key={transaction.id}>
+            <tbody>{transactions.map((transaction) => <tr key={`${transaction.sumber}-${transaction.id}`}>
               <td className="mono">{transaction.kode_transaksi}</td>
-              <td><span className={`badge ${transaction.jenis_transaksi === "setor" ? "badge-green" : "badge-amber"}`}>{transaction.jenis_transaksi === "setor" ? "Setoran" : "Penarikan"}</span></td>
+              <td><span className={`badge ${transaction.jenis_transaksi === "setor" ? "badge-green" : transaction.jenis_transaksi === "ewallet" ? "badge-blue" : "badge-amber"}`}>{transaction.jenis_transaksi === "setor" ? "Setoran" : transaction.jenis_transaksi === "ewallet" ? "Penarikan e-wallet" : "Penarikan"}</span></td>
               <td>{formatTanggal(transaction.tanggal_transaksi)}</td><td className="align-right">{formatRupiah(transaction.total_nominal)}</td>
             </tr>)}</tbody></table></div>
         )}
