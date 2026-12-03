@@ -30,6 +30,7 @@ interface PriceRow extends QueryResultRow {
 }
 
 interface BalanceRow extends QueryResultRow {
+  id: number;
   saldo: string;
 }
 
@@ -217,10 +218,12 @@ export async function recordDeposit(formData: FormData): Promise<void> {
   try {
     await connection.query("BEGIN");
     const { rows: users } = await connection.query<BalanceRow>(
-      "SELECT saldo FROM users WHERE id = $1 AND role = 'nasabah' FOR UPDATE",
-      [userId],
+      "SELECT id, saldo FROM users WHERE id IN ($1, $2) AND role IN ('admin', 'nasabah') ORDER BY id FOR UPDATE",
+      [admin.id, userId],
     );
-    if (!users.length) {
+    const adminAccount = users.find((user) => user.id === admin.id);
+    const memberAccount = users.find((user) => user.id === userId);
+    if (!adminAccount || !memberAccount) {
       throw new ActionFailure("Nasabah yang dipilih tidak ditemukan.");
     }
 
@@ -254,9 +257,16 @@ export async function recordDeposit(formData: FormData): Promise<void> {
       });
     }
 
-    const currentBalance = parseStoredCents(users[0].saldo);
+    const adminBalance = parseStoredCents(adminAccount.saldo);
+    const currentBalance = parseStoredCents(memberAccount.saldo);
+    if (adminBalance === null || adminBalance < 0n) {
+      throw new Error("Saldo operasional admin tidak valid di database.");
+    }
     if (currentBalance === null || currentBalance < 0n) {
       throw new Error("Saldo nasabah tidak valid di database.");
+    }
+    if (adminBalance < totalCents) {
+      throw new ActionFailure("Saldo operasional admin tidak mencukupi untuk membayar setoran ini.");
     }
     if (currentBalance + totalCents > MAX_TRANSACTION_CENTS) {
       throw new ActionFailure("Saldo setelah setoran akan melebihi batas nominal sistem.");
@@ -273,6 +283,7 @@ export async function recordDeposit(formData: FormData): Promise<void> {
         [transactionId, detail.categoryId, centsToDecimal(detail.weight), detail.price, centsToDecimal(detail.subtotal)],
       );
     }
+    await connection.query("UPDATE users SET saldo = saldo - $1 WHERE id = $2 AND saldo >= $1", [centsToDecimal(totalCents), admin.id]);
     await connection.query("UPDATE users SET saldo = saldo + $1 WHERE id = $2", [centsToDecimal(totalCents), userId]);
     await connection.query("COMMIT");
   } catch (error) {
@@ -300,6 +311,18 @@ export async function recordDeposit(formData: FormData): Promise<void> {
   redirect(`/transaksi/${transactionId}`);
 }
 
+export async function addAdminOperationalBalance(formData: FormData): Promise<void> {
+  const admin = await requireRole("admin");
+  const amount = parseAmountCents(value(formData, "nominal"), MAX_TRANSACTION_CENTS);
+  if (amount === null || amount <= 0n) {
+    withError("/admin", "Nominal saldo operasional harus lebih dari Rp0 dan valid.");
+  }
+
+  await query("UPDATE users SET saldo = saldo + $1 WHERE id = $2 AND role = 'admin'", [centsToDecimal(amount), admin.id]);
+  revalidatePath("/admin");
+  redirect("/admin?balance=added");
+}
+
 export async function recordWithdrawal(formData: FormData): Promise<void> {
   const admin = await requireRole("admin");
   const path = "/admin/transaksi/tarik";
@@ -321,7 +344,7 @@ export async function recordWithdrawal(formData: FormData): Promise<void> {
   try {
     await connection.query("BEGIN");
     const { rows: users } = await connection.query<BalanceRow>(
-      "SELECT saldo FROM users WHERE id = $1 AND role = 'nasabah' FOR UPDATE",
+      "SELECT id, saldo FROM users WHERE id = $1 AND role = 'nasabah' FOR UPDATE",
       [userId],
     );
     const balance = users[0] ? parseStoredCents(users[0].saldo) : null;
@@ -369,4 +392,70 @@ export async function recordWithdrawal(formData: FormData): Promise<void> {
   revalidatePath("/nasabah");
   revalidatePath("/admin/transaksi");
   redirect(`/transaksi/${transactionId}`);
+}
+
+export async function saveMonthlyBill(formData: FormData): Promise<void> {
+  const admin = await requireRole("admin");
+  const id = Number(value(formData, "id")) || 0;
+  const month = value(formData, "periode");
+  const dueDate = value(formData, "jatuh_tempo");
+  const amount = parseAmountCents(value(formData, "nominal"), MAX_TRANSACTION_CENTS);
+
+  if (!/^\d{4}-\d{2}$/.test(month) || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || amount === null || amount <= 0n) {
+    withError("/admin/iuran", "Periode, jatuh tempo, dan nominal iuran harus diisi dengan benar.");
+  }
+  if (Number(month.slice(5)) < 1 || Number(month.slice(5)) > 12) {
+    withError("/admin/iuran", "Periode bulan tidak valid.");
+  }
+
+  if (id > 0) {
+    const payments = await query<CountRow>("SELECT COUNT(*) AS total FROM bill_payments WHERE bill_id = $1", [id]);
+    if (Number(payments[0]?.total ?? "0") > 0) {
+      withError("/admin/iuran", "Tagihan yang sudah dibayar tidak dapat diedit.");
+    }
+  }
+
+  try {
+    if (id > 0) {
+      const existing = await query("SELECT id FROM monthly_bills WHERE id = $1", [id]);
+      if (!existing.length) {
+        withError("/admin/iuran", "Tagihan tidak ditemukan.");
+      }
+      await query(
+        "UPDATE monthly_bills SET periode = $1, nominal = $2, jatuh_tempo = $3 WHERE id = $4",
+        [`${month}-01`, centsToDecimal(amount), dueDate, id],
+      );
+    } else {
+      await query(
+        "INSERT INTO monthly_bills (periode, nominal, jatuh_tempo, dibuat_oleh) VALUES ($1, $2, $3, $4)",
+        [`${month}-01`, centsToDecimal(amount), dueDate, admin.id],
+      );
+    }
+  } catch (error) {
+    console.error("Gagal menyimpan tagihan bulanan.", error);
+    withError("/admin/iuran", "Tagihan untuk periode tersebut sudah ada atau data tidak valid.");
+  }
+
+  revalidatePath("/admin/iuran");
+  revalidatePath("/nasabah");
+  redirect(`/admin/iuran?saved=1${id > 0 ? `&selected=${id}` : ""}`);
+}
+
+export async function cancelMonthlyBill(formData: FormData): Promise<void> {
+  await requireRole("admin");
+  const id = Number(value(formData, "id"));
+  if (!Number.isSafeInteger(id) || id < 1) {
+    withError("/admin/iuran", "Tagihan yang dipilih tidak valid.");
+  }
+
+  const payments = await query<CountRow>("SELECT COUNT(*) AS total FROM bill_payments WHERE bill_id = $1", [id]);
+  if (Number(payments[0]?.total ?? "0") > 0) {
+    withError("/admin/iuran", "Tagihan yang sudah memiliki pembayaran tidak dapat dibatalkan.");
+  }
+  await query("DELETE FROM monthly_bills WHERE id = $1", [id]);
+  revalidatePath("/admin");
+  revalidatePath("/admin/iuran");
+  revalidatePath("/nasabah");
+  revalidatePath("/nasabah/iuran");
+  redirect("/admin/iuran?saved=1");
 }

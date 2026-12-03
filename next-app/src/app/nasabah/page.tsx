@@ -16,12 +16,22 @@ interface RecentTransaction extends QueryResultRow {
   tanggal_transaksi: Date;
 }
 
+interface WasteCategory extends QueryResultRow {
+  id: number;
+  nama_kategori: string;
+  harga_per_kg: string;
+  deskripsi: string | null;
+}
+
 export default async function MemberDashboard() {
   const user = await requireRole("nasabah");
   const [account] = await query<MemberBalance>("SELECT saldo FROM users WHERE id = $1 AND role = 'nasabah'", [user.id]);
   const transactions = await query<RecentTransaction>(
     "SELECT id, kode_transaksi, jenis_transaksi, total_nominal, tanggal_transaksi FROM transactions WHERE user_id = $1 ORDER BY tanggal_transaksi DESC, id DESC LIMIT 5",
     [user.id],
+  );
+  const categories = await query<WasteCategory>(
+    "SELECT id, nama_kategori, harga_per_kg, deskripsi FROM categories ORDER BY nama_kategori",
   );
 
   return (
@@ -33,6 +43,18 @@ export default async function MemberDashboard() {
       <section className="balance-card">
         <div><span className="balance-label">Saldo tabungan saat ini</span><strong>{formatRupiah(account?.saldo ?? 0)}</strong><span className="balance-note">Saldo diperbarui setiap transaksi setoran atau penarikan dicatat.</span></div>
         <span className="balance-art" aria-hidden="true">♻</span>
+      </section>
+      <section className="panel category-panel">
+        <div className="panel-heading"><div><h2>Kategori sampah</h2><p className="muted">Jenis sampah dan tarif yang berlaku saat ini.</p></div><span className="category-count">{categories.length} jenis</span></div>
+        {categories.length === 0 ? <p className="empty-state">Belum ada kategori sampah yang tersedia.</p> : (
+          <div className="category-grid">
+            {categories.map((category) => <article className="category-card" key={category.id}>
+              <div className="category-icon" aria-hidden="true">♻</div>
+              <div className="category-copy"><h3>{category.nama_kategori}</h3><p>{category.deskripsi || "Kategori sampah yang dapat disetorkan."}</p></div>
+              <strong className="category-price">{formatRupiah(category.harga_per_kg)}<small>/ kg</small></strong>
+            </article>)}
+          </div>
+        )}
       </section>
       <section className="panel">
         <div className="panel-heading"><div><h2>Aktivitas terbaru</h2><p className="muted">Riwayat transaksi tabungan Anda.</p></div><Link className="text-link" href="/nasabah/riwayat">Lihat riwayat →</Link></div>
